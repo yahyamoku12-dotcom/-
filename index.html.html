@@ -34,7 +34,7 @@ const app=initializeApp(config),auth=A.getAuth(app),db=F.getFirestore(app);
 const $=i=>document.getElementById(i);
 const esc=t=>String(t??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const day=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
-let me,uid,mail,students=[],tab='',date=day(),edit=null,child='',top5=[];
+let me,uid,mail,students=[],tab='',date=day(),edit=null,child='',pick='',top5=[];
 const errors={'auth/invalid-credential':'البريد أو كلمة السر غير صحيحة','auth/email-already-in-use':'هذا البريد مسجل من قبل، ادخل به','auth/weak-password':'كلمة السر قصيرة'};
 const fail=e=>{console.error(e);$('msg').textContent=errors[e.code]||'حدث خطأ: '+(e.code||e.message)};
 // الأسبوع من السبت إلى الجمعة
@@ -70,18 +70,17 @@ function calendar(mark={}){
 }
 const views={
  async month(){
-  const s=students.find(x=>x.id===child)||students[0];
-  if(!s)return '<p>لا يوجد طلبة.</p>';
-  child=s.id;
-  const all=monthDays(date);
-  const recs=await Promise.all(students.map(async x=>{
+  if(!students.length)return '<p>لا يوجد طلبة.</p>';
+  const one=students.find(x=>x.id===pick),shown=one?[one]:students,all=monthDays(date);
+  const recs=await Promise.all(shown.map(async x=>{
     const q=F.query(F.collection(db,'students',x.id,'records'),F.where(F.documentId(),'>=',all[0]),F.where(F.documentId(),'<=',all[all.length-1]));
     return Object.fromEntries((await F.getDocs(q)).docs.map(d=>[d.id,d.data()]));
   }));
-  const r=recs[students.indexOf(s)];
-  const mark=Object.fromEntries(all.map(d=>[d,students.map((x,i)=>{const a=recs[i][d]?.a;return a?`<small>${esc(x.name)} ${a==='حاضر'?'✅':'❌'}</small>`:''}).join('')]));
-  const count=v=>Object.values(r).filter(x=>x.a===v).length;
-  return `<select id="child">${opt(students.map(x=>[x.id,x.name]),child)}</select><div class="scroll">`+calendar(mark)+`</div><p>حاضر: ${count('حاضر')}، غائب: ${count('غائب')}، غائب بعذر: ${count('غائب بعذر')}</p>`+table(['اليوم','الحضور','التسميع','التقييم','الملاحظة'],all.map(d=>{const x=r[d]||{};return `<tr><td>${+d.slice(8)}</td><td>${esc(x.a)}</td><td>${esc(x.p)}</td><td>${esc(x.g)}</td><td>${esc(x.n)}</td></tr>`}));
+  const mark=one?Object.fromEntries(Object.entries(recs[0]).map(([d,x])=>[d,x.a==='حاضر'?' ✅':x.a?' ❌':''])):{};
+  const every=recs.flatMap(r=>Object.values(r)),count=v=>every.filter(x=>x.a===v).length;
+  const row=(d,name,y={})=>`<tr><td>${+d.slice(8)}</td><td>${esc(name)}</td><td>${esc(y.a)}</td><td>${esc(y.p)}</td><td>${esc(y.g)}</td><td>${esc(y.n)}</td></tr>`;
+  const rows=all.flatMap(d=>{const r=shown.flatMap((x,i)=>recs[i][d]||one?[row(d,x.name,recs[i][d])]:[]);return r.length?r:[row(d,'')]});
+  return `<select id="pick">${opt([['','كل الطلبة'],...students.map(x=>[x.id,x.name])],pick)}</select>`+calendar(mark)+`<p>حاضر: ${count('حاضر')}، غائب: ${count('غائب')}، غائب بعذر: ${count('غائب بعذر')}</p>`+table(['اليوم','الطالب','الحضور','التسميع','التقييم','الملاحظة'],rows);
  },
  async daily(){
   const rs=await Promise.all(students.map(s=>F.getDoc(rec(s.id,date))));
@@ -142,6 +141,7 @@ document.addEventListener('click',run(async e=>{
 document.addEventListener('change',run(async e=>{
   const t=e.target;
   if(t.id==='date'){date=t.value||day();return render()}
+  if(t.id==='pick'){pick=t.value;return render()}
   if(t.id==='child'){child=t.value;return render()}
   if(t.dataset.k){await F.setDoc(rec(t.dataset.id,date),{[t.dataset.k]:t.value},{merge:true});if(t.dataset.k==='a')await render();$('msg').textContent='تم الحفظ'}
 }));
