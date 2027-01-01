@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>خلوة مسجد الرحمة</title>
+<script>try{document.documentElement.dataset.theme=localStorage.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light')}catch{}</script>
+<style>
+:root{color-scheme:light;--bg:#eef6f3;--card:#fff;--ink:#14312b;--line:#c5ddd4;--main:#0f6b57;--gold:#b7791f;--bad:#b23a48}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0e1c24;--card:#162a34;--ink:#e6f1ee;--line:#2c4a55;--main:#1d8a70;--gold:#e3b04b;--bad:#ff8f9a}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Tahoma,sans-serif}
+main{max-width:820px;margin:auto;padding:16px}header{display:flex;justify-content:space-between;align-items:center;gap:8px;border-bottom:4px double var(--gold)}h1{margin:0;color:var(--main)}h2{color:var(--gold)}
+input,select,button{font:inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:inherit}
+button{cursor:pointer}button.go{background:var(--main);color:#fff}
+nav{margin-top:10px;display:flex;gap:6px;flex-wrap:wrap}form{display:grid;gap:8px;margin:12px 0}
+.row{background:var(--card);border-bottom:1px solid var(--line);padding:8px;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;background:var(--card)}th{background:var(--main);color:#fff}th,td{border:1px solid var(--line);padding:6px;text-align:right}td input{min-width:140px}
+#msg{color:var(--bad)}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:8px 0;text-align:center}.cal button{padding:6px 0}.cal button.sel{outline:3px solid var(--gold)}
+.cal small{display:block;overflow-wrap:anywhere}.scroll .cal{min-width:600px;align-items:stretch}
+.bar{display:flex;justify-content:space-between;align-items:center;margin-top:12px}
+</style></head><body><main><header><h1>خلوة مسجد الرحمة</h1><button id="theme">مظلم / فاتح</button></header><nav id="nav"></nav><p id="msg">جاري التحميل…</p><div id="view"></div></main>
+<script>
+(function(){var m=document.getElementById('msg');
+function show(t){m.textContent='تعذر التشغيل: '+t}
+addEventListener('error',function(e){show(e.message)});
+addEventListener('unhandledrejection',function(e){show(e.reason&&(e.reason.message||e.reason))});
+setTimeout(function(){if(m.textContent==='جاري التحميل…')show('لم يتم التحميل بعد 15 ثانية. تأكد من الإنترنت، وافتح الرابط في Chrome أو Safari')},15000);
+})();
+</script>
+<script type="module">
+const V='https://www.gstatic.com/firebasejs/12.0.0/firebase-';
+const {initializeApp}=await import(V+'app.js');
+const A=await import(V+'auth.js');
+const F=await import(V+'firestore.js');
+const config={apiKey:"AIzaSyCwk0a_3aP80G2iUWF1EZml8FouzC6kcrQ",authDomain:"quran-center-7c54d.firebaseapp.com",projectId:"quran-center-7c54d",storageBucket:"quran-center-7c54d.firebasestorage.app",messagingSenderId:"575283331808",appId:"1:575283331808:web:34f2db2a49c6ec1298c685"};
+const app=initializeApp(config),auth=A.getAuth(app),db=F.getFirestore(app);
+const $=i=>document.getElementById(i);
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const day=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+let me,uid,mail,students=[],tab='',date=day(),edit=null,child='',top5=[];
+const errors={'auth/invalid-credential':'البريد أو كلمة السر غير صحيحة','auth/email-already-in-use':'هذا البريد مسجل من قبل، ادخل به','auth/weak-password':'كلمة السر قصيرة'};
+const fail=e=>{console.error(e);$('msg').textContent=errors[e.code]||'حدث خطأ: '+(e.code||e.message)};
+// الأسبوع من السبت إلى الجمعة
+const week=d=>{const a=new Date(d+'T00:00:00Z');a.setUTCDate(a.getUTCDate()-(a.getUTCDay()+1)%7);const b=new Date(+a+6*864e5);return [a,b].map(x=>x.toISOString().slice(0,10))};
+const run=fn=>async(...a)=>{$('msg').textContent='';try{await fn(...a)}catch(e){fail(e)}};
+const opt=(list,v)=>list.map(([k,n])=>`<option value="${esc(k)}"${k===v?' selected':''}>${esc(n)}</option>`).join('');
+const table=(h,r)=>`<div class="scroll"><table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${r.join('')}</table></div>`;
+const rec=(id,d)=>F.doc(db,'students',id,'records',d);
+
+async function load(){
+  const c=F.collection(db,'students');
+  const q=me.role==='admin'?c:F.query(c,F.where('emails','array-contains',mail));
+  students=(await F.getDocs(q)).docs.map(d=>({id:d.id,...d.data()}));
+}
+// حساب نقاط الأسبوع: حضور 1، ممتاز 3، جيد جدًا 2، جيد 1
+async function ranking(){
+  const [from,to]=week(date),pts={'ممتاز':3,'جيد جدًا':2,'جيد':1};
+  const all=await Promise.all(students.map(async s=>{
+    const q=F.query(F.collection(db,'students',s.id,'records'),F.where(F.documentId(),'>=',from),F.where(F.documentId(),'<=',to));
+    const score=(await F.getDocs(q)).docs.reduce((n,d)=>{const r=d.data();return n+(r.a==='حاضر'?1:0)+(pts[r.g]||0)},0);
+    return {name:s.name,circle:s.circle,score};
+  }));
+  return all.filter(x=>x.score).sort((a,b)=>b.score-a.score).slice(0,5);
+}
+const list=t=>t.length?table(['الترتيب','الطالب','الحلقة','النقاط'],t.map((x,i)=>`<tr><td>${['🥇','🥈','🥉'][i]||i+1}</td><td>${esc(x.name)}</td><td>${esc(x.circle)}</td><td>${Number(x.score)}</td></tr>`)):'<p>لا توجد نتائج لهذا الأسبوع.</p>';
+// التقويم: الأسبوع يبدأ بالسبت
+const shift=(d,n)=>{const x=new Date(d.slice(0,7)+'-01T00:00:00Z');x.setUTCMonth(x.getUTCMonth()+n);return x.toISOString().slice(0,10)};
+const monthDays=d=>{const n=new Date(Date.UTC(+d.slice(0,4),+d.slice(5,7),0)).getUTCDate();return Array.from({length:n},(_,i)=>d.slice(0,8)+String(i+1).padStart(2,'0'))};
+const bar=()=>`<div class="bar"><button data-go="${shift(date,-1)}">السابق</button><b>${date.slice(5,7)} / ${date.slice(0,4)}</b><button data-go="${shift(date,1)}">التالي</button></div>`;
+function calendar(mark={}){
+  const all=monthDays(date),blank=(new Date(all[0]+'T00:00:00Z').getUTCDay()+1)%7;
+  return bar()+'<div class="cal">'+['سبت','أحد','إثنين','ثلاثاء','أربعاء','خميس','جمعة'].map(x=>`<small>${x}</small>`).join('')+'<span></span>'.repeat(blank)+all.map(d=>`<button data-go="${d}" class="${d===date?'sel':''}">${+d.slice(8)}${mark[d]||''}</button>`).join('')+'</div>';
+}
+const views={
+ async month(){
+  const s=students.find(x=>x.id===child)||students[0];
+  if(!s)return '<p>لا يوجد طلبة.</p>';
+  child=s.id;
+  const all=monthDays(date);
+  const recs=await Promise.all(students.map(async x=>{
+    const q=F.query(F.collection(db,'students',x.id,'records'),F.where(F.documentId(),'>=',all[0]),F.where(F.documentId(),'<=',all[all.length-1]));
+    return Object.fromEntries((await F.getDocs(q)).docs.map(d=>[d.id,d.data()]));
+  }));
+  const r=recs[students.indexOf(s)];
+  const mark=Object.fromEntries(all.map(d=>[d,students.map((x,i)=>{const a=recs[i][d]?.a;return a?`<small>${esc(x.name)} ${a==='حاضر'?'✅':'❌'}</small>`:''}).join('')]));
+  const count=v=>Object.values(r).filter(x=>x.a===v).length;
+  return `<select id="child">${opt(students.map(x=>[x.id,x.name]),child)}</select><div class="scroll">`+calendar(mark)+`</div><p>حاضر: ${count('حاضر')}، غائب: ${count('غائب')}، غائب بعذر: ${count('غائب بعذر')}</p>`+table(['اليوم','الحضور','التسميع','التقييم','الملاحظة'],all.map(d=>{const x=r[d]||{};return `<tr><td>${+d.slice(8)}</td><td>${esc(x.a)}</td><td>${esc(x.p)}</td><td>${esc(x.g)}</td><td>${esc(x.n)}</td></tr>`}));
+ },
+ async daily(){
+  const rs=await Promise.all(students.map(s=>F.getDoc(rec(s.id,date))));
+  const rows=students.map((s,i)=>{const r=rs[i].data()||{};
+   const sel=(k,l)=>`<select data-id="${s.id}" data-k="${k}">${opt(l.map(x=>[x,x||'—']),r[k]||'')}</select>`;
+   return `<tr><td>${esc(s.name)}<br><small>${esc(s.circle)}</small></td><td>${sel('a',['','حاضر','غائب','غائب بعذر'])}</td><td><input data-id="${s.id}" data-k="p" value="${esc(r.p)}" placeholder="السورة والآيات"></td><td><input data-id="${s.id}" data-k="n" value="${esc(r.n)}" placeholder="ملاحظة اليوم"></td><td>${sel('g',['','ممتاز','جيد جدًا','جيد','يحتاج إعادة'])}</td></tr>`});
+  const count=v=>rs.filter(r=>r.data()?.a===v).length;
+  return calendar()+`<p>سجل يوم ${date}. الطلبة: ${students.length}، حاضر: ${count('حاضر')}، غائب: ${count('غائب')}</p>`+table(['الطالب','الحضور','التسميع','ملاحظة اليوم','التقييم'],rows);
+ },
+ async students(){
+  const e=students.find(s=>s.id===edit)||{};
+  return `<form id="sf"><input name="name" placeholder="اسم الطالب" required value="${esc(e.name)}"><input name="circle" placeholder="الحلقة" required value="${esc(e.circle)}"><input name="juz" type="number" min="0" max="30" placeholder="الأجزاء المحفوظة" value="${esc(e.juz)}"><input name="note" placeholder="ملاحظات عامة" value="${esc(e.note)}"><input name="parentName" placeholder="اسم ولي الأمر" value="${esc(e.parentName)}"><input name="parentEmail" type="email" placeholder="بريد ولي الأمر" value="${esc(e.parentEmail)}"><input name="followerEmail" type="email" placeholder="بريد المتابع (اختياري)" value="${esc(e.followerEmail)}"><button class="go">${e.id?'حفظ التعديل':'تسجيل الطالب'}</button></form>`+
+  students.map(s=>`<div class="row"><span>${esc(s.name)}، ${esc(s.circle)}</span><span><button data-edit="${s.id}">تعديل</button> <button data-del="${s.id}">حذف</button></span></div>`).join('');
+ },
+ async honor(){
+  const [from,to]=week(date);
+  const saved=(await F.getDoc(F.doc(db,'weekly',from))).data();
+  const admin=me.role==='admin';
+  top5=admin?await ranking():saved?.top||[];
+  return `<h2>المتميزون هذا الأسبوع</h2><p><input type="date" id="date" value="${date}"> من ${from} إلى ${to}</p>`+list(top5)+(admin?`<p><button class="go" id="publish">نشر لأولياء الأمور</button> ${saved?'(توجد قائمة منشورة)':''}</p>`:'');
+ },
+ async child(){
+  const s=students.find(x=>x.id===child)||students[0];
+  if(!s)return '<p>لا يوجد طالب مرتبط ببريدك. أعطِ الشيخ بريدك هذا.</p>';
+  child=s.id;
+  const rs=(await F.getDocs(F.collection(db,'students',s.id,'records'))).docs.reverse();
+  return `<select id="child">${opt(students.map(x=>[x.id,x.name]),child)}</select><p>محفوظه: ${esc(s.juz)} من 30 جزءًا<br>ملاحظات: ${esc(s.note)||'لا توجد'}</p>`+table(['التاريخ','الحضور','التسميع','التقييم','ملاحظة الشيخ'],rs.map(d=>{const r=d.data();return `<tr><td>${d.id}</td><td>${esc(r.a)}</td><td>${esc(r.p)}</td><td>${esc(r.g)}</td><td>${esc(r.n)}</td></tr>`}));
+ }
+};
+const render=run(async()=>{
+  const honor=['honor','المتميزون'];
+  const tabs=me.role==='admin'?[['daily','السجل اليومي'],['month','التقويم الشهري'],['students','الطلبة'],honor]:[['child','متابعة الطالب'],['month','التقويم الشهري'],honor];
+  if(!tabs.some(t=>t[0]===tab))tab=tabs[0][0];
+  $('nav').innerHTML=tabs.map(([k,n])=>`<button data-tab="${k}" class="${k===tab?'go':''}">${n}</button> `).join('')+'<button id="out">خروج</button>';
+  $('view').innerHTML=await views[tab]();
+});
+document.addEventListener('click',run(async e=>{
+  const t=e.target,d=t.dataset;
+  if(t.id==='theme'){const h=document.documentElement;h.dataset.theme=h.dataset.theme==='dark'?'light':'dark';try{localStorage.theme=h.dataset.theme}catch{}return}
+  if(t.id==='out')return A.signOut(auth);
+  if(d.go){date=d.go;return render()}
+  if(t.id==='again')return location.reload();
+  if(t.id==='resend'){await A.sendEmailVerification(auth.currentUser);$('msg').textContent='أرسلنا الرابط';return}
+  if(t.id==='publish'){await F.setDoc(F.doc(db,'weekly',week(date)[0]),{top:top5});$('msg').textContent='تم النشر';return}
+  if(d.tab){tab=d.tab;edit=null;return render()}
+  if(d.edit){edit=d.edit;await render();scrollTo(0,0)}
+  if(d.del){
+    if(t.textContent!=='تأكيد الحذف'){t.textContent='تأكيد الحذف';return}
+    for(const r of (await F.getDocs(F.collection(db,'students',d.del,'records'))).docs)await F.deleteDoc(r.ref);
+    await F.deleteDoc(F.doc(db,'students',d.del));await load();render();
+  }
+}));
+document.addEventListener('change',run(async e=>{
+  const t=e.target;
+  if(t.id==='date'){date=t.value||day();return render()}
+  if(t.id==='child'){child=t.value;return render()}
+  if(t.dataset.k){await F.setDoc(rec(t.dataset.id,date),{[t.dataset.k]:t.value},{merge:true});if(t.dataset.k==='a')await render();$('msg').textContent='تم الحفظ'}
+}));
+document.addEventListener('submit',run(async e=>{
+  e.preventDefault();
+  const f=e.target,v=Object.fromEntries(new FormData(f));
+  if(f.id==='login')return A.signInWithEmailAndPassword(auth,v.email,v.pass);
+  if(f.id==='signup'){
+    const c=await A.createUserWithEmailAndPassword(auth,v.email,v.pass);
+    await F.setDoc(F.doc(db,'users',c.user.uid),{name:v.name,role:v.role});
+    return A.sendEmailVerification(c.user);
+  }
+  if(f.id==='sf'){
+    v.juz=Number(v.juz)||0;
+    v.parentEmail=v.parentEmail.trim().toLowerCase();v.followerEmail=v.followerEmail.trim().toLowerCase();
+    v.emails=[v.parentEmail,v.followerEmail].filter(Boolean);
+    await F.setDoc(edit?F.doc(db,'students',edit):F.doc(F.collection(db,'students')),v);edit=null;
+    for(const m of v.emails)await F.setDoc(F.doc(db,'members',m),{ok:true});
+  }
+  await load();await render();
+}));
+const loginView=`<h2>دخول</h2><form id="login"><input name="email" type="email" placeholder="البريد الإلكتروني" required><input name="pass" type="password" placeholder="كلمة السر" required><button class="go">دخول</button></form><h2>حساب جديد</h2><form id="signup"><input name="name" placeholder="الاسم" required><input name="email" type="email" placeholder="البريد الإلكتروني" required><input name="pass" type="password" minlength="6" placeholder="كلمة السر (6 خانات فأكثر)" required><select name="role"><option value="parent">ولي أمر</option><option value="follower">متابع</option></select><button class="go">تسجيل</button></form>`;
+A.onAuthStateChanged(auth,run(async u=>{
+  $('nav').innerHTML='';$('msg').textContent='';students=[];tab='';child='';edit=null;
+  if(!u){$('view').innerHTML=loginView;return}
+  uid=u.uid;mail=u.email.toLowerCase();
+  me=(await F.getDoc(F.doc(db,'users',uid))).data()||{role:'parent'};
+  if(me.role!=='admin'){
+    await u.reload();
+    if(!u.emailVerified){$('view').innerHTML='<p>أرسلنا رابط تأكيد إلى بريدك (راجع البريد المزعج). اضغط الرابط ثم ارجع هنا.</p><button class="go" id="again">أكدت بريدي</button> <button id="resend">إعادة الإرسال</button> <button id="out">خروج</button>';return}
+    await u.getIdToken(true);
+  }
+  await load();await render();
+}));
+</script></body></html>
